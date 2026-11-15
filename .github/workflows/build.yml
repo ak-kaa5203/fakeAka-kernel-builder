@@ -74,13 +74,9 @@ jobs:
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_CPU_FREQ_GOV_SCHEDUTIL
 
-          # 6. Storage I/O UFS 3.1: Hapus bottleneck CFQ, aktifkan MQ-Deadline & No-op
+          # 6. Storage I/O UFS 3.1: Aktifkan MQ-Deadline & Kyber untuk antrean cepat blk-mq
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_MQ_IOSCHED_DEADLINE
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_MQ_IOSCHED_KYBER
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_IOSCHED_CFQ
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_DEFAULT_CFQ
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_DEFAULT_NOOP
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --set-str CONFIG_DEFAULT_IOSCHED "noop"
 
           # 7. Optimasi zRAM Anti-Bottleneck (LZ4 4.5GB/s bebas lag gaming + ZSTD Crypto backend standby)
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_ZRAM
