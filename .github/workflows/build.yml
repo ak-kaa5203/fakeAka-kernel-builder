@@ -1,4 +1,4 @@
-name: Build fakeAka Kernel (POCO F4 munch)
+name: Build feka Kernel (POCO F4 munch)
 
 on:
   workflow_dispatch:
@@ -10,7 +10,7 @@ on:
 
 jobs:
   build:
-    name: Build fakeAka Kernel
+    name: Build feka Kernel
     runs-on: ubuntu-24.04
 
     steps:
@@ -38,23 +38,23 @@ jobs:
         run: |
           git clone --depth=1 --branch flos-personal https://github.com/re-noroi/kernel_sm8250.git kernel
 
-      - name: Apply fakeAka Customizations & Optimizations
+      - name: Apply feka Customizations & Thermal Optimizations
         run: |
           cd kernel
 
           # Mencegah git dirty "+" atau sha suffix pada kernel version
           touch .scmversion
 
-          # 1. Atur Nama Kernel fakeAka
-          sed -i 's/CONFIG_LOCALVERSION="-FakeDreamer"/CONFIG_LOCALVERSION="-fakeAka"/' arch/arm64/configs/vendor/munch_defconfig
+          # 1. Atur Nama Kernel feka
+          sed -i 's/CONFIG_LOCALVERSION="-FakeDreamer"/CONFIG_LOCALVERSION="-feka"/' arch/arm64/configs/vendor/munch_defconfig
           chmod +x ./scripts/config
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_LOCALVERSION_AUTO
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --set-str CONFIG_LOCALVERSION "-fakeAka"
+          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --set-str CONFIG_LOCALVERSION "-feka"
 
           # 2. Strip incompatible MLGO flags for Neutron Clang
           sed -i -e '/regalloc-enable-advisor/s/^/#/' -e '/enable-ml-inliner/s/^/#/' -e '/ml-inliner-model-selector/s/^/#/' Makefile
 
-          # 3. Aktifkan Fitur fakeAka di munch_defconfig
+          # 3. Aktifkan Fitur Inti feka di munch_defconfig
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_KSU
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_TCP_CONG_BBR
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_DEFAULT_BBR
@@ -62,20 +62,32 @@ jobs:
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_LTO_CLANG_THIN
           ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_LTO_CLANG_FULL
 
-          # 4. Anti-Tekor Charging Floor: cegah charging drop di bawah 2.5A saat suhu naik
-          sed -i '/if (chip->cold_step_chg_cfg_valid)/i \	if (fcc_ua > 0 && fcc_ua < 2500000) fcc_ua = 2500000;' drivers/power/supply/qcom/step-chg-jeita.c
+          # 4. Optimasi Suhu & Baterai (Pangkas Overhead Debugging)
+          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_DEBUG_KERNEL
+          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_SLUB_DEBUG
+          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_SCHED_DEBUG
+          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_SCHEDSTATS
 
-          # 5. Pastikan spoof uname 5.15.190 untuk bpfloader/netbpfload/netd di Android 16 aktif
+          # 5. Optimasi zRAM Ringan & Cepat (LZ4 untuk RAM 6GB adem)
+          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_ZRAM
+          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_ZRAM_DEF_COMP_LZ4
+          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --set-str CONFIG_ZRAM_DEF_COMP "lz4"
+
+          # 6. Anti-Tekor Charging Floor Seimbang (1.8A aman ~9W)
+          # Mengisi aman saat gaming 60fps tanpa memicu overheat baterai
+          sed -i '/vote(chip->fcc_votable, JEITA_VOTER, fcc_ua ? true : false, fcc_ua);/i \	if (fcc_ua > 0 && fcc_ua < 1800000) fcc_ua = 1800000;' drivers/power/supply/qcom/step-chg-jeita.c
+
+          # 7. Pastikan spoof uname 5.15.190 untuk bpfloader/netbpfload/netd di Android 16 aktif
           grep -q "5.15.190" kernel/sys.c && echo "BPF uname spoof 5.15.190 verified!"
 
-      - name: Compile fakeAka Kernel
+      - name: Compile feka Kernel
         run: |
           cd kernel
           export PATH="${{ github.workspace }}/clang/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=ARM64
-          export KBUILD_BUILD_USER="fakeAka"
-          export KBUILD_BUILD_HOST="AkaLab"
+          export KBUILD_BUILD_USER="feka"
+          export KBUILD_BUILD_HOST="fekaLab"
           export KBUILD_BUILD_TIMESTAMP="$(date -u)"
 
           # 1. Defconfig munch
@@ -90,24 +102,24 @@ jobs:
           cd AnyKernel3
 
           # Sesuaikan nama kernel di script AnyKernel3
-          sed -i 's/kernel.string=.*/kernel.string=fakeAka Kernel for POCO F4 (munch) by Aka/g' anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=feka Kernel for POCO F4 (munch) by feka/g' anykernel.sh
 
-          # Salin artefak kernel yang sudah dikompilasi
+          # Salin artefak kernel yang sudah dikompilasi (pilih varian Undervolt untuk suhu adem)
           cp ../kernel/out/arch/arm64/boot/Image.gz .
           cp ../kernel/out/arch/arm64/boot/dtbo.img ./munch-aosp-dtbo.img
-          cp ../kernel/out/arch/arm64/boot/dtb.img ./munch-normal-gpustk-dtb
-          touch ./aosp-normal-gpustk.dreamless
+          cp ../kernel/out/arch/arm64/boot/dtb.img ./munch-normal-dtb
+          touch ./aosp-normal-uv.dreamless
 
           # Buat file zip flashable
           BUILD_DATE=$(date +'%Y%m%d')
-          zip -r9 "../fakeAka-Kernel-munch-${BUILD_DATE}.zip" * -x .git README.md
+          zip -r9 "../feka-Kernel-munch-${BUILD_DATE}-uv.zip" * -x .git README.md
 
       - name: Upload Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: fakeAka-Kernel-munch-package
+          name: feka-Kernel-munch-package
           path: |
-            fakeAka-Kernel-munch-*.zip
+            feka-Kernel-munch-*.zip
             kernel/out/arch/arm64/boot/Image.gz
             kernel/out/arch/arm64/boot/dtbo.img
             kernel/out/arch/arm64/boot/dtb.img
