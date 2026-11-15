@@ -4,12 +4,15 @@ Automated GitHub Actions builder for **feka Kernel** on the Xiaomi POCO F4 / Red
 
 ## 🚀 Features & Optimizations
 * **Target Base:** Official LineageOS 23.2 kernel source (`android_kernel_xiaomi_sm8250`).
-* **KernelSU Built-in:** Clean integration with official KernelSU (no manual patching required).
+* **KernelSU & WireGuard Built-in:** Integrasi langsung KernelSU dan in-kernel WireGuard VPN berkecepatan tinggi.
 * **Thermal Charging Fix (Anti-Tekor Aman):** Floor pengisian daya seimbang 1.8A (~9W) agar baterai tetap bertambah saat gaming tanpa memicu overheat berlebih.
 * **GPU Undervolt (UV):** Varian DTB undervolt untuk menjaga GPU Adreno 650 tetap adem saat gaming.
-* **Balanced EAS Scheduler & zRAM LZ4:** Optimasi penempatan task CPU dan dekompresi memori instan untuk menghemat daya.
-* **TCP BBR:** Better packet pacing and lower latency for competitive mobile gaming.
-* **Lightweight:** Stripped unnecessary debugging symbols (`CONFIG_DEBUG_KERNEL=n`, `CONFIG_SLUB_DEBUG=n`, `CONFIG_SCHED_DEBUG=n`).
+* **CPU Schedutil EAS Governor:** Fix default governor ke `schedutil` berbasis Energy Model untuk respons cepat tanpa overheat saat idle.
+* **UFS 3.1 Storage I/O Optimization:** Menghilangkan bottleneck antrean CFQ dengan mengaktifkan `mq-deadline` dan `noop` blk-mq.
+* **Low-Latency Network Stack:** Kombinasi **TCP BBR + CAKE + FQ-CoDel** anti-bufferbloat untuk kestabilan ping saat gaming kompetitif.
+* **Anti-Bottleneck zRAM:** Default kompresi memori instan LZ4 (throughput ~4.5GB/s tanpa beban CPU saat 120 FPS gaming) dengan backend ZSTD siap pakai.
+* **Ultra-Lean Overhead:** Memangkas habis modul debugging dan tracing berat (`CONFIG_DEBUG_KERNEL=n`, `CONFIG_FTRACE=n`, `CONFIG_DYNAMIC_DEBUG=n`, `CONFIG_SLUB_DEBUG=n`, `CONFIG_SCHED_DEBUG=n`, `CONFIG_SCHEDSTATS=n`).
+* **Android 16 Ready:** Spoof uname kernel `5.15.190` agar kompatibel penuh dengan `bpfloader`/`netbpfload`.
 * **Packaging:** Automatically outputs an **AnyKernel3 flashable zip** and raw **`Image.gz` / `dtbo.img` / `dtb.img`**.
 
 ## 🛠️ How to Trigger the Build
