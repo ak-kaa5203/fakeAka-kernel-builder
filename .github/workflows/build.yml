@@ -38,71 +38,91 @@ jobs:
         run: |
           git clone --depth=1 --branch flos-personal https://github.com/re-noroi/kernel_sm8250.git kernel
 
-      - name: Apply feka Customizations & Thermal Optimizations
+      - name: Configure & Apply feka Optimizations (Wi-Fi, Schedutil, UFS Deadline, UCLAMP)
         run: |
           cd kernel
+          export PATH="${{ github.workspace }}/clang/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=ARM64
 
           # Mencegah git dirty "+" atau sha suffix pada kernel version
           touch .scmversion
 
-          # 1. Atur Nama Kernel feka
-          sed -i 's/CONFIG_LOCALVERSION="-FakeDreamer"/CONFIG_LOCALVERSION="-feka"/' arch/arm64/configs/vendor/munch_defconfig
-          chmod +x ./scripts/config
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_LOCALVERSION_AUTO
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --set-str CONFIG_LOCALVERSION "-feka"
-
-          # 2. Strip incompatible MLGO flags for Neutron Clang
+          # 1. Strip incompatible MLGO flags for Neutron Clang
           sed -i -e '/regalloc-enable-advisor/s/^/#/' -e '/enable-ml-inliner/s/^/#/' -e '/ml-inliner-model-selector/s/^/#/' Makefile
 
-          # 3. Aktifkan Fitur Inti feka di munch_defconfig
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_KSU
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_WIREGUARD
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_LTO_CLANG_THIN
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_LTO_CLANG_FULL
+          # 2. Generate base out/.config with matching Clang/LLVM flags
+          make O=out CC=clang CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 vendor/munch_defconfig
 
-          # 4. Network Gaming Rendah Latensi (BBR + CAKE + FQ-CoDel anti-bufferbloat)
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_TCP_CONG_BBR
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_DEFAULT_BBR
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --set-str CONFIG_DEFAULT_TCP_CONG "bbr"
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_NET_SCH_CAKE
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_NET_SCH_FQ_CODEL
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_DEFAULT_FQ_CODEL
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --set-str CONFIG_DEFAULT_NET_SCH "fq_codel"
+          # 3. Terapkan konfigurasi feka langsung ke out/.config agar tidak tertimpa Kconfig default
+          chmod +x ./scripts/config
+          ./scripts/config --file out/.config --disable CONFIG_LOCALVERSION_AUTO
+          ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-feka"
 
-          # 5. Fix CPU Governor Default: Schedutil EAS (Cegah Performance Governor overheat saat idle)
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_CPU_FREQ_GOV_SCHEDUTIL
+          # Fitur inti
+          ./scripts/config --file out/.config --enable CONFIG_KSU
+          ./scripts/config --file out/.config --enable CONFIG_WIREGUARD
+          ./scripts/config --file out/.config --enable CONFIG_LTO_CLANG_THIN
+          ./scripts/config --file out/.config --disable CONFIG_LTO_CLANG_FULL
 
-          # 6. Storage I/O UFS 3.1: Aktifkan MQ-Deadline & Kyber untuk antrean cepat blk-mq
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_MQ_IOSCHED_DEADLINE
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_MQ_IOSCHED_KYBER
+          # Wi-Fi Low-Latency: matikan default cfg80211 powersave agar ping tidak loncat saat idle/gaming
+          ./scripts/config --file out/.config --disable CONFIG_CFG80211_DEFAULT_PS
 
-          # 7. Optimasi zRAM Anti-Bottleneck (LZ4 4.5GB/s bebas lag gaming + ZSTD Crypto backend standby)
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_ZRAM
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_ZRAM_BACKEND_LZ4
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_ZRAM_DEF_COMP_LZ4
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --set-str CONFIG_ZRAM_DEF_COMP "lz4"
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_CRYPTO_ZSTD
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --enable CONFIG_ZRAM_BACKEND_ZSTD
+          # Network Gaming Rendah Latensi (BBR + CAKE + FQ-CoDel anti-bufferbloat)
+          ./scripts/config --file out/.config --enable CONFIG_TCP_CONG_BBR
+          ./scripts/config --file out/.config --enable CONFIG_DEFAULT_BBR
+          ./scripts/config --file out/.config --set-str CONFIG_DEFAULT_TCP_CONG "bbr"
+          ./scripts/config --file out/.config --enable CONFIG_NET_SCH_CAKE
+          ./scripts/config --file out/.config --enable CONFIG_NET_SCH_FQ_CODEL
+          ./scripts/config --file out/.config --enable CONFIG_DEFAULT_FQ_CODEL
+          ./scripts/config --file out/.config --set-str CONFIG_DEFAULT_NET_SCH "fq_codel"
 
-          # 8. Pangkas Overhead & Tracing (Bebaskan siklus CPU & memory cache)
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_DEBUG_KERNEL
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_SLUB_DEBUG
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_SCHED_DEBUG
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_SCHEDSTATS
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_FTRACE
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_DYNAMIC_DEBUG
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_PANIC_ON_OOPS
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_VSERVICES_LOCK_DEBUG
-          ./scripts/config --file arch/arm64/configs/vendor/munch_defconfig --disable CONFIG_LOCK_DEBUGGING_SUPPORT
+          # Fix CPU Governor Default: Schedutil EAS + UCLAMP untuk responsivitas UI/gaming
+          ./scripts/config --file out/.config --disable CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE
+          ./scripts/config --file out/.config --enable CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL
+          ./scripts/config --file out/.config --enable CONFIG_CPU_FREQ_GOV_SCHEDUTIL
+          ./scripts/config --file out/.config --enable CONFIG_UCLAMP_TASK
+          ./scripts/config --file out/.config --enable CONFIG_UCLAMP_TASK_GROUP
+          ./scripts/config --file out/.config --enable CONFIG_UCLAMP_ASSIST
 
-          # 9. Anti-Tekor Charging Floor Seimbang (1.8A aman ~9W)
-          # Mengisi aman saat gaming 60fps tanpa memicu overheat baterai
+          # Storage I/O UFS 3.1: ufshcd memakai host->use_blk_mq=false, jadi ubah default single-queue ke Deadline (bukan CFQ)
+          ./scripts/config --file out/.config --enable CONFIG_IOSCHED_DEADLINE
+          ./scripts/config --file out/.config --enable CONFIG_IOSCHED_NOOP
+          ./scripts/config --file out/.config --disable CONFIG_DEFAULT_CFQ
+          ./scripts/config --file out/.config --enable CONFIG_DEFAULT_DEADLINE
+          ./scripts/config --file out/.config --set-str CONFIG_DEFAULT_IOSCHED "deadline"
+          ./scripts/config --file out/.config --enable CONFIG_MQ_IOSCHED_DEADLINE
+          ./scripts/config --file out/.config --enable CONFIG_MQ_IOSCHED_KYBER
+
+          # Optimasi zRAM Anti-Bottleneck (LZ4 + ZSTD backend)
+          ./scripts/config --file out/.config --enable CONFIG_ZRAM
+          ./scripts/config --file out/.config --enable CONFIG_ZRAM_BACKEND_LZ4
+          ./scripts/config --file out/.config --enable CONFIG_ZRAM_DEF_COMP_LZ4
+          ./scripts/config --file out/.config --set-str CONFIG_ZRAM_DEF_COMP "lz4"
+          ./scripts/config --file out/.config --enable CONFIG_CRYPTO_ZSTD
+          ./scripts/config --file out/.config --enable CONFIG_ZRAM_BACKEND_ZSTD
+
+          # Pangkas Overhead & Tracing
+          ./scripts/config --file out/.config --disable CONFIG_DEBUG_KERNEL
+          ./scripts/config --file out/.config --disable CONFIG_SLUB_DEBUG
+          ./scripts/config --file out/.config --disable CONFIG_SCHED_DEBUG
+          ./scripts/config --file out/.config --disable CONFIG_SCHEDSTATS
+          ./scripts/config --file out/.config --disable CONFIG_FTRACE
+          ./scripts/config --file out/.config --disable CONFIG_DYNAMIC_DEBUG
+          ./scripts/config --file out/.config --disable CONFIG_PANIC_ON_OOPS
+          ./scripts/config --file out/.config --disable CONFIG_VSERVICES_LOCK_DEBUG
+          ./scripts/config --file out/.config --disable CONFIG_LOCK_DEBUGGING_SUPPORT
+
+          # Anti-Tekor Charging Floor Seimbang (1.8A aman ~9W)
           sed -i '/vote(chip->fcc_votable, JEITA_VOTER, fcc_ua ? true : false, fcc_ua);/i \	if (fcc_ua > 0 && fcc_ua < 1800000) fcc_ua = 1800000;' drivers/power/supply/qcom/step-chg-jeita.c
 
-          # 10. Pastikan spoof uname 5.15.190 untuk bpfloader/netbpfload/netd di Android 16 aktif
+          # Pastikan spoof uname 5.15.190 untuk bpfloader/netbpfload/netd di Android 16 aktif
           grep -q "5.15.190" kernel/sys.c && echo "BPF uname spoof 5.15.190 verified!"
+
+          # Sinkronkan dependency Kconfig dan verifikasi hasil akhir .config
+          make O=out CC=clang CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 olddefconfig
+          echo "=== Verified Final Kernel Config ==="
+          grep -E "^(CONFIG_LOCALVERSION=|CONFIG_CPU_FREQ_DEFAULT_GOV_|CONFIG_UCLAMP_TASK|CONFIG_DEFAULT_IOSCHED|CONFIG_IOSCHED_DEADLINE|CONFIG_CFG80211_DEFAULT_PS|CONFIG_DEFAULT_TCP_CONG|CONFIG_DEFAULT_NET_SCH|CONFIG_ZRAM_DEF_COMP)" out/.config || true
 
       - name: Compile feka Kernel
         run: |
@@ -114,10 +134,6 @@ jobs:
           export KBUILD_BUILD_HOST="fekaLab"
           export KBUILD_BUILD_TIMESTAMP="$(date -u)"
 
-          # 1. Defconfig munch
-          make O=out vendor/munch_defconfig
-
-          # 2. Build kernel dengan Clang + LLD penuh (LLVM=1 LLVM_IAS=1)
           make -j$(nproc --all) O=out CC=clang CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1
 
       - name: Package with AnyKernel3 (munch branch)
