@@ -78,7 +78,7 @@ jobs:
             sed -i 's|<linux/minmax.h>|<linux/kernel.h>|g' KernelSU/kernel/sulog/event.c
           fi
           # Non-GKI (< 5.x) tracepoint compat: register_trace_prio_sys_enter -> register_trace_sys_enter
-          if ! grep -q "register_trace_prio_" include/linux/tracepoint.h; then
+          if ! grep -q "register_trace_prio_" include/trace/define_trace.h; then
             sed -i 's/register_trace_prio_sys_enter(ksu_sys_enter_handler, NULL, INT_MIN)/register_trace_sys_enter(ksu_sys_enter_handler, NULL)/g' KernelSU/kernel/hook/syscall_hook_manager.c
           fi
           # Non-GKI (< 5.1) file_wrapper.c compat (iopoll >= 5.1, remap_file_range >= 5.0) dari aero-kernel
