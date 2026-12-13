@@ -2,6 +2,20 @@ name: Build feka Kernel (POCO F4 munch)
 
 on:
   workflow_dispatch:
+    inputs:
+      ksu_variant:
+        description: 'KernelSU Variant (midori = built-in, zephyrsu = afarhandanu/ZephyrSU)'
+        required: true
+        default: 'midori'
+        type: choice
+        options:
+          - midori
+          - zephyrsu
+      enable_kpm:
+        description: 'Enable SukiSU KPM (ZephyrSU only)'
+        required: false
+        default: false
+        type: boolean
   push:
     branches:
       - main
@@ -38,6 +52,21 @@ jobs:
         run: |
           git clone --depth=1 --branch flos-personal https://github.com/re-noroi/kernel_sm8250.git kernel
 
+      - name: Embed ZephyrSU (if selected)
+        if: ${{ (inputs.ksu_variant || 'midori') == 'zephyrsu' }}
+        run: |
+          cd kernel
+          rm -rf drivers/kernelsu
+          git clone --depth=1 https://github.com/afarhandanu/ZephyrSU.git KernelSU
+          ln -sf "$(realpath --relative-to=drivers KernelSU/kernel)" drivers/kernelsu
+          grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          grep -q 'kernelsu/' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
+          # Non-GKI (< 5.8) compat: copy_{from,to}_user_nofault belum ada di kernel 4.19
+          if ! grep -q "copy_from_user_nofault" include/linux/uaccess.h; then
+            sed -i 's/copy_from_user_nofault/copy_from_user/g' KernelSU/kernel/kernel_compat.h KernelSU/kernel/runtime/ksud_integration.c
+            sed -i 's/copy_to_user_nofault/copy_to_user/g' KernelSU/kernel/runtime/ksud_integration.c
+          fi
+
       - name: Configure & Apply feka Optimizations (Wi-Fi, Schedutil, UFS Deadline, UCLAMP)
         run: |
           cd kernel
@@ -61,6 +90,15 @@ jobs:
 
           # Fitur inti
           ./scripts/config --file out/.config --enable CONFIG_KSU
+          if [ "${{ inputs.ksu_variant || 'midori' }}" = "zephyrsu" ]; then
+            ./scripts/config --file out/.config --enable CONFIG_KPROBES
+            ./scripts/config --file out/.config --enable CONFIG_KRETPROBES
+            if [ "${{ inputs.enable_kpm || false }}" = "true" ]; then
+              ./scripts/config --file out/.config --enable CONFIG_KPM
+              ./scripts/config --file out/.config --enable CONFIG_KALLSYMS
+              ./scripts/config --file out/.config --enable CONFIG_KALLSYMS_ALL
+            fi
+          fi
           ./scripts/config --file out/.config --enable CONFIG_WIREGUARD
           ./scripts/config --file out/.config --enable CONFIG_LTO_CLANG_THIN
           ./scripts/config --file out/.config --disable CONFIG_LTO_CLANG_FULL
@@ -122,7 +160,7 @@ jobs:
           # Sinkronkan dependency Kconfig dan verifikasi hasil akhir .config
           make O=out CC=clang CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 olddefconfig
           echo "=== Verified Final Kernel Config ==="
-          grep -E "^(CONFIG_LOCALVERSION=|CONFIG_CPU_FREQ_DEFAULT_GOV_|CONFIG_UCLAMP_TASK|CONFIG_DEFAULT_IOSCHED|CONFIG_IOSCHED_DEADLINE|CONFIG_CFG80211_DEFAULT_PS|CONFIG_DEFAULT_TCP_CONG|CONFIG_DEFAULT_NET_SCH|CONFIG_ZRAM_DEF_COMP)" out/.config || true
+          grep -E "^(CONFIG_LOCALVERSION=|CONFIG_KSU=|CONFIG_KPROBES=|CONFIG_KPM=|CONFIG_CPU_FREQ_DEFAULT_GOV_|CONFIG_UCLAMP_TASK|CONFIG_DEFAULT_IOSCHED|CONFIG_IOSCHED_DEADLINE|CONFIG_CFG80211_DEFAULT_PS|CONFIG_DEFAULT_TCP_CONG|CONFIG_DEFAULT_NET_SCH|CONFIG_ZRAM_DEF_COMP)" out/.config || true
 
       - name: Compile feka Kernel
         run: |
@@ -152,12 +190,13 @@ jobs:
 
           # Buat file zip flashable
           BUILD_DATE=$(date +'%Y%m%d')
-          zip -r9 "../feka-Kernel-munch-${BUILD_DATE}-uv.zip" * -x .git README.md
+          KSU_VARIANT="${{ inputs.ksu_variant || 'midori' }}"
+          zip -r9 "../feka-Kernel-munch-${BUILD_DATE}-${KSU_VARIANT}-uv.zip" * -x .git README.md
 
       - name: Upload Kernel Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: feka-Kernel-munch-package
+          name: feka-Kernel-munch-${{ inputs.ksu_variant || 'midori' }}-package
           path: |
             feka-Kernel-munch-*.zip
             kernel/out/arch/arm64/boot/Image.gz
