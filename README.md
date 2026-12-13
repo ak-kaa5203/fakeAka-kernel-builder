@@ -4,7 +4,7 @@ Automated GitHub Actions builder for **feka Kernel** on the Xiaomi POCO F4 / Red
 
 ## 🚀 Features & Optimizations
 * **Target Base:** Official LineageOS 23.2 kernel source (`android_kernel_xiaomi_sm8250`).
-* **KernelSU & WireGuard Built-in:** Integrasi langsung KernelSU dan in-kernel WireGuard VPN berkecepatan tinggi.
+* **KernelSU & WireGuard Built-in:** Mendukung pilihan **Midori** (bawaan, default) atau **ZephyrSU** (`afarhandanu/ZephyrSU`, opsional dengan KPM) serta in-kernel WireGuard VPN berkecepatan tinggi.
 * **Thermal Charging Fix (Anti-Tekor Aman):** Floor pengisian daya seimbang 1.8A (~9W) agar baterai tetap bertambah saat gaming tanpa memicu overheat berlebih.
 * **GPU Undervolt (UV):** Varian DTB undervolt untuk menjaga GPU Adreno 650 tetap adem saat gaming.
 * **CPU Schedutil EAS + UCLAMP:** Fix default governor ke `schedutil` berbasis Energy Model serta aktifkan `UCLAMP_TASK` untuk respons cepat UI/gaming tanpa overheat saat idle.
@@ -18,5 +18,6 @@ Automated GitHub Actions builder for **feka Kernel** on the Xiaomi POCO F4 / Red
 ## 🛠️ How to Trigger the Build
 1. Go to the **[Actions](../../actions)** tab in this repository.
 2. Select **Build feka Kernel (POCO F4)** on the left sidebar.
-3. Click the **Run workflow** dropdown button, then confirm.
-4. Wait ~7 to 10 minutes. When finished, download the **`feka-Kernel-munch`** artifact!
+3. Click the **Run workflow** dropdown button.
+4. Choose **KernelSU Variant** (`midori` or `zephyrsu`) and optionally **Enable SukiSU KPM** (ZephyrSU only), then confirm.
+5. Wait ~7 to 10 minutes. When finished, download the **`feka-Kernel-munch-<variant>-package`** artifact!
