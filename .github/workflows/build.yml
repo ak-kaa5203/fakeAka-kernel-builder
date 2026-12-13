@@ -66,6 +66,10 @@ jobs:
             sed -i 's/copy_from_user_nofault/copy_from_user/g' KernelSU/kernel/kernel_compat.h KernelSU/kernel/runtime/ksud_integration.c
             sed -i 's/copy_to_user_nofault/copy_to_user/g' KernelSU/kernel/runtime/ksud_integration.c
           fi
+          # Non-GKI (< 5.4) compat: MODULE_IMPORT_NS belum ada di kernel 4.19
+          if ! grep -q "MODULE_IMPORT_NS" include/linux/module.h; then
+            sed -i '/MODULE_IMPORT_NS/d' KernelSU/kernel/core/init.c
+          fi
 
       - name: Configure & Apply feka Optimizations (Wi-Fi, Schedutil, UFS Deadline, UCLAMP)
         run: |
