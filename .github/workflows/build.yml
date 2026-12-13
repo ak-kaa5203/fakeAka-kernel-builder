@@ -52,42 +52,93 @@ jobs:
         run: |
           git clone --depth=1 --branch flos-personal https://github.com/re-noroi/kernel_sm8250.git kernel
 
-      - name: Embed ZephyrSU (builtin + SUSFS 4.19, if selected)
+      - name: Embed ZephyrSU builtin + SUSFS (if selected)
         if: ${{ (inputs.ksu_variant || 'midori') == 'zephyrsu' }}
         run: |
           cd kernel
-          rm -rf drivers/kernelsu
+          # Non-GKI 4.19: pakai branch builtin (manual/inline hooks), BUKAN main.
+          # main itu kprobes + syscall tracepoint, jalur GKI, yang dulu bikin
+          # Aero 4.19 gagal/bootloop. Resep sama kayak aero-kernel
+          # scripts/goodies/kernelsu-builtin.sh, disesuaikan ke builder ini:
+          # config lewat scripts/config di step berikutnya, bukan defconfig.
+          rm -rf drivers/kernelsu KernelSU
           git clone --depth=1 --branch builtin https://github.com/afarhandanu/ZephyrSU.git KernelSU
+          test -f KernelSU/kernel/ksu_main.c
           ln -sf "$(realpath --relative-to=drivers KernelSU/kernel)" drivers/kernelsu
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -q 'kernelsu/' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
 
-          # Rebrand identity ZephyrSU pada branch builtin (wajib agar manager ZephyrSU terbaca)
-          sed -i 's/SukiSU-Ultra/ZephyrSU/g' KernelSU/kernel/Makefile
-          sed -i 's/REPO_OWNER  := ZephyrSU/REPO_OWNER  := afarhandanu/' KernelSU/kernel/Makefile
-          sed -i 's/REPO_BRANCH := main/REPO_BRANCH := builtin/' KernelSU/kernel/Makefile
-          sed -i 's/com\.sukisu\.ultra/com.kucingbalap1644.zephyrsu/g' KernelSU/kernel/Makefile
-          sed -i '/apk_sign_keys\[\] = {/a\    { 0x02f5, "7136496b8696964b8ddd8e581bca8b7be3591a19da7a53934bc9263bc4616933" }, \/\/ ZephyrSU' KernelSU/kernel/manager/apk_sign.c
+          # Branch builtin masih bawa identity upstream, arahkan ke manager
+          # ZephyrSU, kalau enggak manager-nya ga bakal kebaca.
+          sed -i "s|^KSU_PACKAGE_NAME ?= .*|KSU_PACKAGE_NAME ?= com.kucingbalap1644.zephyrsu|" KernelSU/kernel/Makefile
+          sed -i "s|^REPO_OWNER  := .*|REPO_OWNER  := afarhandanu|" KernelSU/kernel/Makefile
+          sed -i "s|^REPO_NAME   := .*|REPO_NAME   := ZephyrSU|" KernelSU/kernel/Makefile
+          sed -i "s|^} apk_sign_keys\[\] = {|&\n    { 0x02f5, \"7136496b8696964b8ddd8e581bca8b7be3591a19da7a53934bc9263bc4616933\" }, // ZephyrSU|" KernelSU/kernel/manager/apk_sign.c
+          grep -q "^KSU_PACKAGE_NAME ?= com.kucingbalap1644.zephyrsu" KernelSU/kernel/Makefile
+          grep -q "7136496b8696964b8ddd8e581bca8b7be3591a19da7a53934bc9263bc4616933" KernelSU/kernel/manager/apk_sign.c
 
-          # SUSFS 4.19 + inline manual hooks dari JackA1ltman NonGKI_Kernel_Build_2nd
-          git clone --depth=1 https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd.git NonGKI_Patches
-          if ! grep -q "CONFIG_KSU_SUSFS" fs/namespace.c; then
-            patch -p1 < NonGKI_Patches/Patches/Patch/susfs_patch_to_4.19.patch || true
+          # Compat 4.19: linux/static_call.h belum ada (< 5.5) dan
+          # access_ok() masih 3-arg (< 5.0), kpm.c pakai bentuk modern.
+          sed -i 's|#include <linux/static_call.h>|#include <linux/version.h>\n#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)\n#include <linux/static_call.h>\n#endif|' KernelSU/kernel/kernel_includes.h
+          sed -i 's|access_ok(u64_to_user_ptr(cmd.result_code), sizeof(result))|access_ok(VERIFY_WRITE, u64_to_user_ptr(cmd.result_code), sizeof(result))|' KernelSU/kernel/extension/kpm/kpm.c
+
+          # SUSFS v2.4.0, patch khusus 4.19 dari JackA1ltman NonGKI
+          wget -qO susfs.patch https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/Patch/susfs_patch_to_4.19.patch
+          patch -p1 --fuzz=5 < susfs.patch || true
+          rm -f susfs.patch
+          test -f fs/susfs.c
+          # Source sm8250 ini walk_page_range()-nya signature lebih baru dari
+          # yang patch harapkan, jadi 1 hunk pagemap di fs/proc/task_mmu.c
+          # pasti reject. Pasang manual di sini. Reject lain di luar itu =
+          # gagalkan build, jangan diam-diam lanjut kayak script lama.
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("fs/proc/task_mmu.c")
+          s = p.read_text()
+          old = ("\t\tret = down_read_killable(&mm->mmap_sem);\n"
+                 "\t\tif (ret)\n"
+                 "\t\t\tgoto out_free;\n"
+                 "\t\tret = walk_page_range(mm, start_vaddr, end, &pagemap_ops, &pm);\n"
+                 "\t\tup_read(&mm->mmap_sem);")
+          new = ("\t\tret = down_read_killable(&mm->mmap_sem);\n"
+                 "\t\tif (ret)\n"
+                 "\t\t\tgoto out_free;\n"
+                 "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+                 "\t\tvma = find_vma(mm, start_vaddr);\n"
+                 "\t\tif (vma && vma->vm_file && SUSFS_IS_INODE_SUS_MAP(file_inode(vma->vm_file)))\n"
+                 "\t\t\tgoto bypass_orig_flow;\n"
+                 "#endif\n"
+                 "\t\tret = walk_page_range(mm, start_vaddr, end, &pagemap_ops, &pm);\n"
+                 "#ifdef CONFIG_KSU_SUSFS_SUS_MAP\n"
+                 "bypass_orig_flow:\n"
+                 "#endif\n"
+                 "\t\tup_read(&mm->mmap_sem);")
+          done = "bypass_orig_flow:\n#endif\n\t\tup_read(&mm->mmap_sem);\n\t\tstart_vaddr = end;"
+          if s.count(old) == 1:
+              p.write_text(s.replace(old, new))
+              print("task_mmu pagemap SUS_MAP hunk dipasang manual")
+          elif done in s:
+              print("task_mmu pagemap SUS_MAP hunk sudah ada")
+          else:
+              raise AssertionError("anchor pagemap tidak ketemu, cek manual fs/proc/task_mmu.c")
+          rej = pathlib.Path("fs/proc/task_mmu.c.rej")
+          if rej.exists():
+              rej.unlink()
+          PY
+          if find . -name '*.rej' | grep -q .; then
+            echo "SUSFS patch masih ada reject, build digagalkan:"
+            find . -name '*.rej'
+            exit 1
           fi
-          bash NonGKI_Patches/Patches/susfs_inline_hook_patches.sh || true
-          rm -rf NonGKI_Patches
+          find . -name '*.orig' -delete
 
-          # Cek hasil patch SUSFS & bersihkan .rej/.orig
-          test -f fs/susfs.c && echo "[+] fs/susfs.c present!" || echo "[-] WARNING: fs/susfs.c missing!"
-          find . -type f -name "*.rej" -print -exec cat {} \;
-          find . -type f \( -name "*.rej" -o -name "*.orig" \) -delete
+          # Manual inline hooks, ini pengganti kprobes-nya
+          curl -LSs --fail --retry 3 https://raw.githubusercontent.com/JackA1ltman/NonGKI_Kernel_Build_2nd/refs/heads/mainline/Patches/susfs_inline_hook_patches.sh | bash
+          grep -q "ksu_handle_execveat" fs/exec.c
+          grep -q "ksu_handle_stat" fs/stat.c
+          grep -q "susfs_alloc_non_unshare_ksu_vfsmnt" fs/namespace.c
 
-          # Fix compat 4.19: typo flag -> flags di fs/stat.c jika ada
-          if grep -q "ksu_handle_stat(&dfd, &fname, &flag);" fs/stat.c && ! grep -q "int flag\b" fs/stat.c; then
-            sed -i 's/ksu_handle_stat(&dfd, &fname, &flag);/ksu_handle_stat(\&dfd, \&fname, \&flags);/g' fs/stat.c
-          fi
-
-          # Export static SELinux symbols untuk hooks ZephyrSU
+          # Export static SELinux symbols untuk hooks ZephyrSU (dari aero-kernel)
           unstatic() {
             local file="$1" regex="$2"
             if [ -f "$file" ] && grep -q "static $regex" "$file" 2>/dev/null; then
@@ -130,23 +181,17 @@ jobs:
           # Fitur inti
           ./scripts/config --file out/.config --enable CONFIG_KSU
           if [ "${{ inputs.ksu_variant || 'midori' }}" = "zephyrsu" ]; then
+            # builtin = manual hooks, kprobes jangan dinyalakan
             ./scripts/config --file out/.config --enable CONFIG_HAVE_SYSCALL_TRACEPOINTS
             ./scripts/config --file out/.config --enable CONFIG_THREAD_INFO_IN_TASK
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SUS_PATH
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SUS_MOUNT
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SUS_KSTAT
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SPOOF_UNAME
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_ENABLE_LOG
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_OPEN_REDIRECT
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SUS_MAP
-            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+            ./scripts/config --file out/.config --enable CONFIG_KALLSYMS
+            ./scripts/config --file out/.config --enable CONFIG_KALLSYMS_ALL
+            # SUSFS suite, sama kayak aero-kernel
+            for cfg in CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME CONFIG_KSU_SUSFS_ENABLE_LOG CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER; do
+              ./scripts/config --file out/.config --enable $cfg
+            done
             if [ "${{ inputs.enable_kpm || false }}" = "true" ]; then
               ./scripts/config --file out/.config --enable CONFIG_KPM
-              ./scripts/config --file out/.config --enable CONFIG_KALLSYMS
-              ./scripts/config --file out/.config --enable CONFIG_KALLSYMS_ALL
             fi
           fi
           ./scripts/config --file out/.config --enable CONFIG_WIREGUARD
@@ -211,6 +256,16 @@ jobs:
           make O=out CC=clang CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 olddefconfig
           echo "=== Verified Final Kernel Config ==="
           grep -E "^(CONFIG_LOCALVERSION=|CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KPM=|CONFIG_CPU_FREQ_DEFAULT_GOV_|CONFIG_UCLAMP_TASK|CONFIG_DEFAULT_IOSCHED|CONFIG_IOSCHED_DEADLINE|CONFIG_CFG80211_DEFAULT_PS|CONFIG_DEFAULT_TCP_CONG|CONFIG_DEFAULT_NET_SCH|CONFIG_ZRAM_DEF_COMP)" out/.config || true
+          # ZephyrSU harus beneran nempel, bukan cuma ke-grep. Kalau SUSFS
+          # ke-drop olddefconfig (dependency kurang), gagalkan di sini.
+          if [ "${{ inputs.ksu_variant || 'midori' }}" = "zephyrsu" ]; then
+            grep -qx "CONFIG_KSU=y" out/.config
+            grep -qx "CONFIG_KSU_SUSFS=y" out/.config
+            grep -qx "CONFIG_KSU_SUSFS_SUS_MAP=y" out/.config
+            if [ "${{ inputs.enable_kpm || false }}" = "true" ]; then
+              grep -qx "CONFIG_KPM=y" out/.config
+            fi
+          fi
 
       - name: Compile feka Kernel
         run: |
