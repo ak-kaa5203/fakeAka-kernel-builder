@@ -70,6 +70,13 @@ jobs:
           if ! grep -q "MODULE_IMPORT_NS" include/linux/module.h; then
             sed -i '/MODULE_IMPORT_NS/d' KernelSU/kernel/core/init.c
           fi
+          # Non-GKI (< 5.8 / < 6.x) header compat
+          if [ ! -f include/linux/pgtable.h ]; then
+            sed -i 's|<linux/pgtable.h>|<asm/pgtable.h>|g' KernelSU/kernel/feature/sucompat.c
+          fi
+          if [ ! -f include/linux/minmax.h ]; then
+            sed -i 's|<linux/minmax.h>|<linux/kernel.h>|g' KernelSU/kernel/sulog/event.c
+          fi
 
       - name: Configure & Apply feka Optimizations (Wi-Fi, Schedutil, UFS Deadline, UCLAMP)
         run: |
