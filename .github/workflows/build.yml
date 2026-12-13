@@ -77,6 +77,10 @@ jobs:
           if [ ! -f include/linux/minmax.h ]; then
             sed -i 's|<linux/minmax.h>|<linux/kernel.h>|g' KernelSU/kernel/sulog/event.c
           fi
+          # Non-GKI (< 5.x) tracepoint compat: register_trace_prio_sys_enter -> register_trace_sys_enter
+          if ! grep -q "register_trace_prio_" include/linux/tracepoint.h; then
+            sed -i 's/register_trace_prio_sys_enter(ksu_sys_enter_handler, NULL, INT_MIN)/register_trace_sys_enter(ksu_sys_enter_handler, NULL)/g' KernelSU/kernel/hook/syscall_hook_manager.c
+          fi
 
       - name: Configure & Apply feka Optimizations (Wi-Fi, Schedutil, UFS Deadline, UCLAMP)
         run: |
