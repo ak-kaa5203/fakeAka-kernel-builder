@@ -52,62 +52,42 @@ jobs:
         run: |
           git clone --depth=1 --branch flos-personal https://github.com/re-noroi/kernel_sm8250.git kernel
 
-      - name: Embed ZephyrSU (if selected)
+      - name: Embed ZephyrSU (builtin + SUSFS 4.19, if selected)
         if: ${{ (inputs.ksu_variant || 'midori') == 'zephyrsu' }}
         run: |
           cd kernel
           rm -rf drivers/kernelsu
-          git clone --depth=1 https://github.com/afarhandanu/ZephyrSU.git KernelSU
+          git clone --depth=1 --branch builtin https://github.com/afarhandanu/ZephyrSU.git KernelSU
           ln -sf "$(realpath --relative-to=drivers KernelSU/kernel)" drivers/kernelsu
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig || sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -q 'kernelsu/' drivers/Makefile || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
-          # Non-GKI (< 5.8) compat: copy_{from,to}_user_nofault belum ada di kernel 4.19
-          if ! grep -q "copy_from_user_nofault" include/linux/uaccess.h; then
-            sed -i 's/copy_from_user_nofault/copy_from_user/g' KernelSU/kernel/kernel_compat.h KernelSU/kernel/runtime/ksud_integration.c
-            sed -i 's/copy_to_user_nofault/copy_to_user/g' KernelSU/kernel/runtime/ksud_integration.c
+
+          # Rebrand identity ZephyrSU pada branch builtin (wajib agar manager ZephyrSU terbaca)
+          sed -i 's/SukiSU-Ultra/ZephyrSU/g' KernelSU/kernel/Makefile
+          sed -i 's/REPO_OWNER  := ZephyrSU/REPO_OWNER  := afarhandanu/' KernelSU/kernel/Makefile
+          sed -i 's/REPO_BRANCH := main/REPO_BRANCH := builtin/' KernelSU/kernel/Makefile
+          sed -i 's/com\.sukisu\.ultra/com.kucingbalap1644.zephyrsu/g' KernelSU/kernel/Makefile
+          sed -i '/apk_sign_keys\[\] = {/a\    { 0x02f5, "7136496b8696964b8ddd8e581bca8b7be3591a19da7a53934bc9263bc4616933" }, \/\/ ZephyrSU' KernelSU/kernel/manager/apk_sign.c
+
+          # SUSFS 4.19 + inline manual hooks dari JackA1ltman NonGKI_Kernel_Build_2nd
+          git clone --depth=1 https://github.com/JackA1ltman/NonGKI_Kernel_Build_2nd.git NonGKI_Patches
+          if ! grep -q "CONFIG_KSU_SUSFS" fs/namespace.c; then
+            patch -p1 < NonGKI_Patches/Patches/Patch/susfs_patch_to_4.19.patch || true
           fi
-          # Non-GKI (< 5.4) compat: MODULE_IMPORT_NS belum ada di kernel 4.19
-          if ! grep -q "MODULE_IMPORT_NS" include/linux/module.h; then
-            sed -i '/MODULE_IMPORT_NS/d' KernelSU/kernel/core/init.c
+          bash NonGKI_Patches/Patches/susfs_inline_hook_patches.sh || true
+          rm -rf NonGKI_Patches
+
+          # Cek hasil patch SUSFS & bersihkan .rej/.orig
+          test -f fs/susfs.c && echo "[+] fs/susfs.c present!" || echo "[-] WARNING: fs/susfs.c missing!"
+          find . -type f -name "*.rej" -print -exec cat {} \;
+          find . -type f \( -name "*.rej" -o -name "*.orig" \) -delete
+
+          # Fix compat 4.19: typo flag -> flags di fs/stat.c jika ada
+          if grep -q "ksu_handle_stat(&dfd, &fname, &flag);" fs/stat.c && ! grep -q "int flag\b" fs/stat.c; then
+            sed -i 's/ksu_handle_stat(&dfd, &fname, &flag);/ksu_handle_stat(\&dfd, \&fname, \&flags);/g' fs/stat.c
           fi
-          # Non-GKI (< 5.8 / < 6.x) header compat
-          if [ ! -f include/linux/pgtable.h ]; then
-            sed -i 's|<linux/pgtable.h>|<asm/pgtable.h>|g' KernelSU/kernel/feature/sucompat.c
-          fi
-          if [ ! -f include/linux/minmax.h ]; then
-            sed -i 's|<linux/minmax.h>|<linux/kernel.h>|g' KernelSU/kernel/sulog/event.c
-          fi
-          # Non-GKI (< 5.x) tracepoint compat: register_trace_prio_sys_enter -> register_trace_sys_enter
-          if ! grep -q "register_trace_prio_" include/trace/define_trace.h; then
-            sed -i 's/register_trace_prio_sys_enter(ksu_sys_enter_handler, NULL, INT_MIN)/register_trace_sys_enter(ksu_sys_enter_handler, NULL)/g' KernelSU/kernel/hook/syscall_hook_manager.c
-          fi
-          # Non-GKI (< 5.1) file_wrapper.c compat (iopoll >= 5.1, remap_file_range >= 5.0) dari aero-kernel
-          python3 - <<'PY'
-          import os
-          fw_path = "KernelSU/kernel/infra/file_wrapper.c"
-          if os.path.exists(fw_path):
-              with open(fw_path, "r") as f:
-                  code = f.read()
-              target_iopoll = "#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)\nstatic int ksu_wrapper_iopoll"
-              anchor_iopoll = "\n#endif\n\n#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)\nstatic int ksu_wrapper_iterate"
-              if target_iopoll in code and anchor_iopoll in code:
-                  code = code.replace(target_iopoll, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)\n" + target_iopoll, 1)
-                  code = code.replace(anchor_iopoll, "\n#endif\n#endif // 5.1.0\n\n#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)\nstatic int ksu_wrapper_iterate", 1)
-              assign_iopoll = "    p->ops.iopoll = fp->f_op->iopoll ? ksu_wrapper_iopoll : NULL;"
-              if assign_iopoll in code:
-                  code = code.replace(assign_iopoll, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)\n" + assign_iopoll + "\n#endif", 1)
-              target_remap = "static loff_t ksu_wrapper_remap_file_range("
-              anchor_remap = "static int ksu_wrapper_fadvise("
-              if target_remap in code and anchor_remap in code:
-                  code = code.replace(target_remap, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)\n" + target_remap, 1)
-                  code = code.replace(anchor_remap, "#endif // 5.0.0\n\n" + anchor_remap, 1)
-              assign_remap = "    p->ops.remap_file_range = fp->f_op->remap_file_range ? ksu_wrapper_remap_file_range : NULL;"
-              if assign_remap in code:
-                  code = code.replace(assign_remap, "#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)\n" + assign_remap + "\n#endif", 1)
-              with open(fw_path, "w") as f:
-                  f.write(code)
-          PY
-          # Export static SELinux symbols untuk hooks ZephyrSU (dari aero-kernel)
+
+          # Export static SELinux symbols untuk hooks ZephyrSU
           unstatic() {
             local file="$1" regex="$2"
             if [ -f "$file" ] && grep -q "static $regex" "$file" 2>/dev/null; then
@@ -150,16 +130,23 @@ jobs:
           # Fitur inti
           ./scripts/config --file out/.config --enable CONFIG_KSU
           if [ "${{ inputs.ksu_variant || 'midori' }}" = "zephyrsu" ]; then
-            ./scripts/config --file out/.config --enable CONFIG_KPROBES
-            ./scripts/config --file out/.config --enable CONFIG_KPROBE_EVENTS
-            ./scripts/config --file out/.config --enable CONFIG_KRETPROBES
             ./scripts/config --file out/.config --enable CONFIG_HAVE_SYSCALL_TRACEPOINTS
             ./scripts/config --file out/.config --enable CONFIG_THREAD_INFO_IN_TASK
-            ./scripts/config --file out/.config --enable CONFIG_KALLSYMS
-            ./scripts/config --file out/.config --enable CONFIG_KALLSYMS_ALL
-            ./scripts/config --file out/.config --enable CONFIG_KSU_MANUAL_SU
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SUS_PATH
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SUS_MOUNT
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SUS_KSTAT
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SPOOF_UNAME
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_ENABLE_LOG
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_OPEN_REDIRECT
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_SUS_MAP
+            ./scripts/config --file out/.config --enable CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
             if [ "${{ inputs.enable_kpm || false }}" = "true" ]; then
               ./scripts/config --file out/.config --enable CONFIG_KPM
+              ./scripts/config --file out/.config --enable CONFIG_KALLSYMS
+              ./scripts/config --file out/.config --enable CONFIG_KALLSYMS_ALL
             fi
           fi
           ./scripts/config --file out/.config --enable CONFIG_WIREGUARD
@@ -223,7 +210,7 @@ jobs:
           # Sinkronkan dependency Kconfig dan verifikasi hasil akhir .config
           make O=out CC=clang CROSS_COMPILE=aarch64-linux-gnu- LLVM=1 LLVM_IAS=1 olddefconfig
           echo "=== Verified Final Kernel Config ==="
-          grep -E "^(CONFIG_LOCALVERSION=|CONFIG_KSU=|CONFIG_KPROBES=|CONFIG_KPM=|CONFIG_CPU_FREQ_DEFAULT_GOV_|CONFIG_UCLAMP_TASK|CONFIG_DEFAULT_IOSCHED|CONFIG_IOSCHED_DEADLINE|CONFIG_CFG80211_DEFAULT_PS|CONFIG_DEFAULT_TCP_CONG|CONFIG_DEFAULT_NET_SCH|CONFIG_ZRAM_DEF_COMP)" out/.config || true
+          grep -E "^(CONFIG_LOCALVERSION=|CONFIG_KSU=|CONFIG_KSU_SUSFS=|CONFIG_KPM=|CONFIG_CPU_FREQ_DEFAULT_GOV_|CONFIG_UCLAMP_TASK|CONFIG_DEFAULT_IOSCHED|CONFIG_IOSCHED_DEADLINE|CONFIG_CFG80211_DEFAULT_PS|CONFIG_DEFAULT_TCP_CONG|CONFIG_DEFAULT_NET_SCH|CONFIG_ZRAM_DEF_COMP)" out/.config || true
 
       - name: Compile feka Kernel
         run: |
